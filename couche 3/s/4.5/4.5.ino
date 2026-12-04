@@ -7,39 +7,16 @@ SimpleWiNo wino;
 #define MON_PAN            0x0010
 #define MULTICAST_ADDRESS  0x1010
 #define CANAL              3
-#define TTL_MAX            7
-#define TAILLE_TABLE       10    // AJOUT 4.6
-
-// AJOUT 4.6 : structure et table circulaire des 10 derniers paquets
-struct identifiant {
-  uint16_t srcAddr;
-  uint8_t  sqn;
-};
-
-struct identifiant tableRoutage[TAILLE_TABLE];
-uint8_t indexTable = 0;
+#define TTL_MAX            7    // AJOUT 4.3
 
 uint8_t data[64];
 uint8_t rxData[64];
 uint8_t len;
 uint16_t src;
-uint8_t nseq = 0;
+uint8_t nseq = 0;                // AJOUT 4.4 : compteur de sequence
 
-// AJOUT 4.6 : retourne 1 si deja dans la table, sinon l'enregistre et retourne 0
-int isPacketRouted(struct identifiant id) {
-  for (int k = 0; k < TAILLE_TABLE; k++) {
-    if (tableRoutage[k].srcAddr == id.srcAddr && tableRoutage[k].sqn == id.sqn) {
-      return 1;
-    }
-  }
-
-  tableRoutage[indexTable] = id;
-  indexTable++;
-  if (indexTable == TAILLE_TABLE) {
-    indexTable = 0;
-  }
-  return 0;
-}
+uint16_t lastSrc  = 0xFFFF;      // AJOUT 4.5 : memorisation du dernier paquet routé ou paquet emis
+uint8_t  lastNseq = 255;
 
 void verifierEcran() {
   if (M5.Lcd.getCursorY() > 220) {
@@ -53,15 +30,9 @@ void setup() {
   M5.Power.begin();
   Serial.begin(115200);
 
-  // AJOUT 4.6 : initialisation de la table
-  for (int k = 0; k < TAILLE_TABLE; k++) {
-    tableRoutage[k].srcAddr = 0xFFFF;
-    tableRoutage[k].sqn     = 255;
-  }
-
   M5.Lcd.clear(BLACK);
   M5.Lcd.setTextSize(2);
-  M5.Lcd.println("4.6 Pret");
+  M5.Lcd.println("4.5 Pret");
 
   wino.init();
   wino.set(NODE_SHORT_ADDRESS, ADRESSE_NOEUD);
@@ -78,16 +49,19 @@ void loop() {
   if (M5.BtnA.wasPressed()) {
     uint8_t packetLen = 0;
 
-    wino.encodeUi16(MULTICAST_ADDRESS, &data[packetLen]); packetLen += 2;
-    data[packetLen++] = 0;
-    wino.encodeUi16(ADRESSE_NOEUD, &data[packetLen]);     packetLen += 2;
-    data[packetLen++] = nseq;
+    wino.encodeUi16(MULTICAST_ADDRESS, &data[packetLen]); 
+    packetLen += 2;
+    //-----   format voulut : | @dst (2B) | ttl (1B) | @src (2B) | nseq (1B) | Payload |   ---------//
+    data[packetLen++] = 0;                                  // ttl
+    wino.encodeUi16(ADRESSE_NOEUD, &data[packetLen]);       // AJOUT 4.4 : @src
+    packetLen += 2;
+    data[packetLen++] = nseq;                               // AJOUT 4.4 : nseq
     data[packetLen++] = 'O';
     data[packetLen++] = 'K';
 
-    // AJOUT 4.6 : enregistrer notre propre paquet dans la table
-    struct identifiant monId = { ADRESSE_NOEUD, nseq };
-    isPacketRouted(monId);
+    // AJOUT 4.5 : memoriser notre propre paquet
+    lastSrc  = ADRESSE_NOEUD;
+    lastNseq = nseq;
 
     wino.send(0xFFFF, data, packetLen);
     verifierEcran();
@@ -96,7 +70,7 @@ void loop() {
     nseq++;
   }
 
-  // Reception et routage avec table de 10 paquets
+  // Reception et routage anti-inondation
   if (wino.recv(&src, rxData, &len)) {
     if (len < 6) return;
 
@@ -107,29 +81,30 @@ void loop() {
     int i = 0;
 
     multicastAddress = wino.decodeUi16(&rxData[i]); i += 2;
-    ttl              = rxData[i++];
-    srcAddr          = wino.decodeUi16(&rxData[i]); i += 2;
-    rxNseq           = rxData[i++];
+    ttl              = rxData[i++];                         // AJOUT 4.3  lecture du TTL
+    srcAddr          = wino.decodeUi16(&rxData[i]); i += 2; // AJOUT 4.4
+    rxNseq           = rxData[i++];                         // AJOUT 4.4  lecture su num de sequence
 
     if (multicastAddress == MULTICAST_ADDRESS) {
       verifierEcran();
 
-      struct identifiant idRecu = { srcAddr, rxNseq };
+      // AJOUT 4.5 : verifier si deja route
+      if (srcAddr == lastSrc && rxNseq == lastNseq) {
+        M5.Lcd.printf("Deja vu #%u\n", rxNseq);
+      } else if (ttl > TTL_MAX) {                            // AJOUT 4.3 verification si le message
+        M5.Lcd.printf("Drop TTL=%u\n", ttl);                 // doit etre ré-emis ou pas selon son ttl
+      } else {                                               // ttl > TTL_MAX(7) ==> ignoré
+        lastSrc  = srcAddr;   //échange des valeurs          // ttl < ou = TTL_MAX(7) ==> nouvelle émission
+        lastNseq = rxNseq;    //pour la prochaine emission
 
-      // AJOUT 4.6 : appel de isPacketRouted() avant routage
-      if (isPacketRouted(idRecu)) {
-        M5.Lcd.printf("En table #%u\n", rxNseq);
-      } else if (ttl > TTL_MAX) {
-        M5.Lcd.printf("Drop TTL=%u\n", ttl);
-      } else {
         M5.Lcd.printf("S:%X #%u T:%u ", srcAddr, rxNseq, ttl);
         for (int j = i; j < len; j++) {
           M5.Lcd.print((char)rxData[j]);
         }
         M5.Lcd.println();
-
-        rxData[2] = ttl + 1;
-        wino.send(0xFFFF, rxData, len);
+        // @src et nseq e changent pas, seul le TTL est incrémenté 
+        rxData[2] = ttl + 1;                                 //AJOUT 4.3 incrémentation +1 au ttl
+        wino.send(0xFFFF, rxData, len);                      //Ajout 4.2 : re-emission en broadcast
       }
     }
   }

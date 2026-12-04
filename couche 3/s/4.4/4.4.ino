@@ -7,17 +7,13 @@ SimpleWiNo wino;
 #define MON_PAN            0x0010
 #define MULTICAST_ADDRESS  0x1010
 #define CANAL              3
-#define TTL_MAX            7
+#define TTL_MAX            7    // AJOUT 4.3
 
 uint8_t data[64];
 uint8_t rxData[64];
 uint8_t len;
 uint16_t src;
-uint8_t nseq = 0;
-
-// AJOUT 4.5 : memorisation du dernier paquet route/emis
-uint16_t lastSrc  = 0xFFFF;
-uint8_t  lastNseq = 255;
+uint8_t nseq = 0;                // AJOUT 4.4 : compteur de sequence
 
 void verifierEcran() {
   if (M5.Lcd.getCursorY() > 220) {
@@ -33,7 +29,7 @@ void setup() {
 
   M5.Lcd.clear(BLACK);
   M5.Lcd.setTextSize(2);
-  M5.Lcd.println("4.5 Pret");
+  M5.Lcd.println("4.4 Pret");
 
   wino.init();
   wino.set(NODE_SHORT_ADDRESS, ADRESSE_NOEUD);
@@ -50,16 +46,18 @@ void loop() {
   if (M5.BtnA.wasPressed()) {
     uint8_t packetLen = 0;
 
-    wino.encodeUi16(MULTICAST_ADDRESS, &data[packetLen]); packetLen += 2;
-    data[packetLen++] = 0;
-    wino.encodeUi16(ADRESSE_NOEUD, &data[packetLen]);     packetLen += 2;
-    data[packetLen++] = nseq;
+    wino.encodeUi16(MULTICAST_ADDRESS, &data[packetLen]);
+    packetLen += 2;
+    //-----   format voulut : | @dst (2B) | ttl (1B) | @src (2B) | nseq (1B) | Payload |   ---------//
+    data[packetLen++] = 0;                               // ttl
+
+    wino.encodeUi16(ADRESSE_NOEUD, &data[packetLen]);    // AJOUT 4.4 : @src
+    packetLen += 2;
+
+    data[packetLen++] = nseq;                            // AJOUT 4.4 : nseq
+
     data[packetLen++] = 'O';
     data[packetLen++] = 'K';
-
-    // AJOUT 4.5 : memoriser notre propre paquet
-    lastSrc  = ADRESSE_NOEUD;
-    lastNseq = nseq;
 
     wino.send(0xFFFF, data, packetLen);
     verifierEcran();
@@ -68,7 +66,7 @@ void loop() {
     nseq++;
   }
 
-  // Reception et routage anti-inondation
+  // Reception et routage
   if (wino.recv(&src, rxData, &len)) {
     if (len < 6) return;
 
@@ -79,30 +77,24 @@ void loop() {
     int i = 0;
 
     multicastAddress = wino.decodeUi16(&rxData[i]); i += 2;
-    ttl              = rxData[i++];
-    srcAddr          = wino.decodeUi16(&rxData[i]); i += 2;
-    rxNseq           = rxData[i++];
+    ttl              = rxData[i++];                         // AJOUT 4.3  lecture du TTL
+    srcAddr          = wino.decodeUi16(&rxData[i]); i += 2; // AJOUT 4.4
+    rxNseq           = rxData[i++];                         // AJOUT 4.4  lecture su num de sequence
 
     if (multicastAddress == MULTICAST_ADDRESS) {
       verifierEcran();
-
-      // AJOUT 4.5 : verifier si deja route
-      if (srcAddr == lastSrc && rxNseq == lastNseq) {
-        M5.Lcd.printf("Deja vu #%u\n", rxNseq);
-      } else if (ttl > TTL_MAX) {
-        M5.Lcd.printf("Drop TTL=%u\n", ttl);
-      } else {
-        lastSrc  = srcAddr;
-        lastNseq = rxNseq;
-
-        M5.Lcd.printf("S:%X #%u T:%u ", srcAddr, rxNseq, ttl);
+      if (ttl > TTL_MAX) {                                        // AJOUT 4.3 verification si le message
+        M5.Lcd.printf("Drop TTL=%u\n", ttl);                      // doit etre ré-emis ou pas selon son ttl
+      } else {                                                    // ttl > TTL_MAX(7) ==> ignoré
+        M5.Lcd.printf("S:%X #%u T:%u ", srcAddr, rxNseq, ttl);    // ttl < ou = TTL_MAX(7) ==> nouvelle émission
         for (int j = i; j < len; j++) {
           M5.Lcd.print((char)rxData[j]);
         }
         M5.Lcd.println();
 
-        rxData[2] = ttl + 1;
-        wino.send(0xFFFF, rxData, len);
+        // @src et nseq e changent pas, seul le TTL est incrémenté 
+        rxData[2] = ttl + 1;                    //AJOUT 4.3 incrémentation +1 au ttl
+        wino.send(0xFFFF, rxData, len);         //Ajout 4.2 : re-emission en broadcast
       }
     }
   }

@@ -7,13 +7,12 @@ SimpleWiNo wino;
 #define MON_PAN            0x0010
 #define MULTICAST_ADDRESS  0x1010
 #define CANAL              3
-#define TTL_MAX            7
+#define TTL_MAX            7     // AJOUT 4.3
 
 uint8_t data[64];
 uint8_t rxData[64];
 uint8_t len;
 uint16_t src;
-uint8_t nseq = 0;                // AJOUT 4.4 : compteur de sequence
 
 void verifierEcran() {
   if (M5.Lcd.getCursorY() > 220) {
@@ -29,7 +28,7 @@ void setup() {
 
   M5.Lcd.clear(BLACK);
   M5.Lcd.setTextSize(2);
-  M5.Lcd.println("4.4 Pret");
+  M5.Lcd.println("4.3 Pret");
 
   wino.init();
   wino.set(NODE_SHORT_ADDRESS, ADRESSE_NOEUD);
@@ -49,52 +48,41 @@ void loop() {
     wino.encodeUi16(MULTICAST_ADDRESS, &data[packetLen]);
     packetLen += 2;
 
-    data[packetLen++] = 0;                               // ttl
-
-    wino.encodeUi16(ADRESSE_NOEUD, &data[packetLen]);    // AJOUT 4.4 : @src
-    packetLen += 2;
-
-    data[packetLen++] = nseq;                            // AJOUT 4.4 : nseq
+    data[packetLen++] = 0;       // AJOUT 4.3 : TTL initial = 0
 
     data[packetLen++] = 'O';
     data[packetLen++] = 'K';
 
     wino.send(0xFFFF, data, packetLen);
     verifierEcran();
-    M5.Lcd.printf("TX S:%X #%u\n", ADRESSE_NOEUD, nseq);
-
-    nseq++;
+    M5.Lcd.println("Envoi TTL=0");
   }
 
-  // Reception et routage
+  // Reception et routage avec TTL
   if (wino.recv(&src, rxData, &len)) {
-    if (len < 6) return;
+    if (len < 3) return;
 
     uint16_t multicastAddress;
     uint8_t ttl;
-    uint16_t srcAddr;
-    uint8_t rxNseq;
     int i = 0;
 
-    multicastAddress = wino.decodeUi16(&rxData[i]); i += 2;
-    ttl              = rxData[i++];
-    srcAddr          = wino.decodeUi16(&rxData[i]); i += 2; // AJOUT 4.4
-    rxNseq           = rxData[i++];                         // AJOUT 4.4
+    multicastAddress = wino.decodeUi16(&rxData[i]);
+    i += 2;
+    ttl = rxData[i++];           // AJOUT 4.3  lecture du TTL
 
     if (multicastAddress == MULTICAST_ADDRESS) {
       verifierEcran();
-      if (ttl > TTL_MAX) {
-        M5.Lcd.printf("Drop TTL=%u\n", ttl);
-      } else {
-        M5.Lcd.printf("S:%X #%u T:%u ", srcAddr, rxNseq, ttl);
+      if (ttl > TTL_MAX) {                        // AJOUT 4.3 verification si le message
+        M5.Lcd.printf("Ignore TTL=%u\n", ttl);    // doit etre ré-emis ou pas selon son ttl
+      } else {                                    // ttl > TTL_MAX(7) ==> ignoré
+        M5.Lcd.printf("TTL=%u : ", ttl);          // ttl < ou = TTL_MAX(7) ==> nouvelle émission
         for (int j = i; j < len; j++) {
           M5.Lcd.print((char)rxData[j]);
         }
         M5.Lcd.println();
 
-        // Seul le TTL est incremente (@src et nseq ne changent pas)
-        rxData[2] = ttl + 1;
-        wino.send(0xFFFF, rxData, len);
+        rxData[2] = ttl + 1;              //AJOUT 4.3 incrémentation +1 au ttl
+        wino.send(0xFFFF, rxData, len);   //Ajout 4.2 : re-emission en broadcast
       }
     }
   }

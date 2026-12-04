@@ -50,12 +50,12 @@ void loop() {
     data[packetLen++] = 'O';
     data[packetLen++] = 'K';
 
-    wino.send(0xFFFF, data, packetLen);
+    wino.send(0xFFFF, data, packetLen); 
     verifierEcran();
     M5.Lcd.println("Envoi OK");
   }
 
-  // Reception uniquement (pas de routage en 4.1)
+  // Reception uniquement (pas de routage )
   if (wino.recv(&src, rxData, &len)) {
     if (len < 2) return;
 
