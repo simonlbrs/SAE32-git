@@ -83,7 +83,7 @@ void loop() {
     multicastAddress = wino.decodeUi16(&rxData[i]); i += 2;
     ttl              = rxData[i++];                         // AJOUT 4.3  lecture du TTL
     srcAddr          = wino.decodeUi16(&rxData[i]); i += 2; // AJOUT 4.4
-    rxNseq           = rxData[i++];                         // AJOUT 4.4  lecture su num de sequence
+    rxNseq           = rxData[i++];                         // AJOUT 4.4  lecture du num de sequence
 
     if (multicastAddress == MULTICAST_ADDRESS) {
       verifierEcran();
