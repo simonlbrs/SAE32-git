@@ -5,7 +5,7 @@ SimpleWiNo wino;
 
 #define ADRESSE_NOEUD      0x0001
 #define MON_PAN            0x0010
-#define MULTICAST_ADDRESS  0x1010
+#define MULTICAST_ADDRESS  0x1000
 #define CANAL              3
 
 uint8_t data[64];
